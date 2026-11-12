@@ -44,7 +44,10 @@ pump:SetScript("OnUpdate", function(self, elapsed)
         return
     end
     item.tries = item.tries + 1
-    if TrySend(item.msg) or item.tries >= MAX_TRIES then
+    local sent = TrySend(item.msg)
+    if not sent and item.tries == 1 then ns.Log("send refused, retrying: " .. item.msg:sub(1, 40)) end
+    if not sent and item.tries >= MAX_TRIES then ns.Log("send given up: " .. item.msg:sub(1, 40)) end
+    if sent or item.tries >= MAX_TRIES then
         table.remove(queue, 1)
     end
 end)
@@ -68,12 +71,16 @@ end)
 
 ns.On("CHAT_MSG_ADDON", function(prefix, text, _, sender)
     if prefix ~= ns.PREFIX or ns.IsSecret(text) then return end
-    sender = ns.NormalizeSender(sender)
-    if not sender then return end
     -- Only listen to people who are in our group right now.
-    if not ns.roster.info[sender] then
+    local raw = sender
+    sender = ns.Resolve(raw)
+    if not sender then
         ns.Refresh()
-        if not ns.roster.info[sender] then return end
+        sender = ns.Resolve(raw)
+        if not sender then
+            ns.Log("addon message from someone not in the roster: " .. tostring(raw))
+            return
+        end
     end
     local kind, payload = text:match("^(%a);?(.*)$")
     local handler = kind and ns.comm[kind]

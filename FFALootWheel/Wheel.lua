@@ -185,7 +185,7 @@ local function Layout(spin)
                 spokes[i] = spoke
             end
             label:SetFont(STANDARD_TEXT_FONT, fontSize, "OUTLINE")
-            label:SetText(Truncate(ns.Short(spin.names[i]):gsub("%-.*$", ""), maxChars))
+            label:SetText(Truncate(spin.names[i]:match("^[^%-]+") or spin.names[i], maxChars))
             label:SetTextColor(ns.ClassColor(spin.names[i]))
             label:Show()
             spoke:SetColorTexture(1, 0.82, 0, 0.55)
@@ -243,8 +243,11 @@ local function Finish(spin)
         frame.result:SetText("|cff40ff40" .. ns.Short(winner) .. " wins!|r")
     end
     PlaySoundSafe(SOUNDKIT and SOUNDKIT.RAID_WARNING or 8959)
-    ns.OnSpinFinished(spin)
-    if frame then frame.recent:SetText(RecentText()) end
+    local note = ns.OnSpinFinished(spin)
+    if frame then
+        if note then frame.info:SetText(note) end
+        frame.recent:SetText(RecentText())
+    end
 end
 
 local function StartNext()

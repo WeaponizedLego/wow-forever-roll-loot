@@ -9,12 +9,11 @@ ns.Wheel = Wheel
 local RADIUS = 150
 local POINTER = math.pi / 2 -- the pointer sits at the top of the wheel
 local TWO_PI = math.pi * 2
-local HOLD = 4              -- seconds the result stays up before the next spin
+local HOLD = 2              -- seconds the result stays up before the window closes or the next spin starts
 
 local frame, labels, spokes = nil, {}, {}
 local queue = {}
 local current -- the spin being played
-local hideToken = 0
 
 local function PlaySoundSafe(id)
     if PlaySound then pcall(PlaySound, id, "SFX") end
@@ -253,15 +252,10 @@ end
 local function StartNext()
     current = table.remove(queue, 1)
     if not current then
-        -- Nothing left: close the window a little later, unless a new spin shows up.
-        hideToken = hideToken + 1
-        local token = hideToken
-        C_Timer.After(6, function()
-            if token == hideToken and not current and frame and not frame:IsMouseOver() then frame:Hide() end
-        end)
+        -- Nothing left to spin: the result has had its time on screen, so close.
+        if frame then frame:Hide() end
         return
     end
-    hideToken = hideToken + 1
     current.elapsed, current.done, current.lastTick = 0, false, nil
     Layout(current)
     frame:Show()

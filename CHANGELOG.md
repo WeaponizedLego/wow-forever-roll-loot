@@ -9,6 +9,7 @@
 - **`/ffa history` is now a window** showing who won what this run: one block per player with their share, a bar and their items. Group members who have won nothing are listed too. `/ffa history all` shows every recorded win. The old chat lines are at `/ffa history print`.
 - **Minimap button.** A small wheel on the minimap shows whether the addon is rolling, waiting or switched off. Left-click switches it on or off, even inside a Free For All group. Right-click opens the history, shift-click the hand-overs, drag moves it. `/ffa minimap` hides it.
 - **`/ffa on`, `/ffa off`, `/ffa toggle`** switch the addon on or off for yourself.
+- **Windows remember where you put them.** Drag the wheel, the history, the hand-overs or the trade helper anywhere, and they open there from then on, also after a reload. `/ffa resetpos` puts them back.
 - **New look** for the wheel window: class-coloured slices, the item's quality on its icon, the winner's slice lit, and the same style for every window.
 
 ### Changed

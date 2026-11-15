@@ -419,9 +419,10 @@ local function Render(f, lines)
     f:SetHeight(y + 14)
 end
 
-local function NewList(name, width, title)
-    -- Panel, title, close button, dragging and Escape come with the shared window.
-    local f = UI.Window(name, width, 120, title)
+local function NewList(name, width, title, place)
+    -- Panel, title, close button, dragging, Escape and remembering where the player
+    -- dragged it come with the shared window. `place` is where it starts out.
+    local f = UI.Window(name, width, 120, title, place)
     f.inner, f.rows, f.texts = width - 2 * MARGIN, {}, {}
     f:SetScript("OnHide", function() GameTooltip:Hide() end)
     return f
@@ -496,7 +497,14 @@ UpdatePopup = function()
         return
     end
     if not popup then
-        popup = NewList("FFALootWheelTradePopup", 330, "Hand-over")
+        -- It starts out beside the game's trade window.
+        popup = NewList("FFALootWheelTradePopup", 330, "Hand-over", function(self)
+            if TradeFrame then
+                self:SetPoint("TOPLEFT", TradeFrame, "TOPRIGHT", 12, 0)
+            else
+                self:SetPoint("LEFT", UIParent, "CENTER", 220, 60)
+            end
+        end)
         -- Closed by hand, it stays away for the rest of this trade.
         popup.close:SetScript("OnClick", function()
             if trade then trade.dismissed = true end
@@ -504,12 +512,9 @@ UpdatePopup = function()
         end)
     end
     if not popup:IsShown() then
-        popup:ClearAllPoints()
-        if TradeFrame then
-            popup:SetPoint("TOPLEFT", TradeFrame, "TOPRIGHT", 12, 0)
-        else
-            popup:SetPoint("LEFT", UIParent, "CENTER", 220, 60)
-        end
+        -- Beside the trade window again (it may have moved), unless the player has
+        -- dragged the list somewhere of their own.
+        UI.PlaceWindow(popup)
         popup:Show()
     end
     Render(popup, lines)
@@ -639,18 +644,9 @@ end
 function Trade.Show()
     if not ns.db then return end
     if not window then
-        window = NewList("FFALootWheelTradeFrame", 440, "Hand-overs")
         -- Hung from its top edge, so that it grows downwards when the lists get longer.
-        window:ClearAllPoints()
-        window:SetPoint("TOP", UIParent, "CENTER", 0, 300)
-        window:SetScript("OnDragStop", function(self)
-            self:StopMovingOrSizing()
-            -- The game may leave a dragged window hanging from another edge.
-            local left, top = self:GetLeft(), self:GetTop()
-            if left and top then
-                self:ClearAllPoints()
-                self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
-            end
+        window = NewList("FFALootWheelTradeFrame", 440, "Hand-overs", function(self)
+            self:SetPoint("TOP", UIParent, "CENTER", 0, 300)
         end)
     end
     window:Show()

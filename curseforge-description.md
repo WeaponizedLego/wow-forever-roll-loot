@@ -60,6 +60,8 @@ If several items drop at once, the wheel spins for them one after another. At th
 - **Hand-overs** (`/ffa trade`). What you hold for others and whether it is still in your bags, what others hold for you, and the latest settled ones. A line can be marked Done or dropped by hand, for an item given some other way.
 - **The trade helper.** Appears beside the game's trade window only when the two of you have something to settle.
 
+Every window can be dragged anywhere and opens there from then on, so the wheel does not have to sit in the middle of your screen.
+
 ## The minimap button
 
 - **Left-click** switches the addon on or off for you.
@@ -85,6 +87,7 @@ Gold and turning: rolling for this group. Dull gold and still: on, but the group
 | `/ffa materials on` / `off` | Leader: roll crafting materials too (off by default) |
 | `/ffa announce on` / `off` | Leader: post winners in group chat (on by default) |
 | `/ffa minimap` | Hide or show the minimap button |
+| `/ffa resetpos` | Put the windows back where they started |
 | `/ffa clear` | Wipe the win history |
 | `/ffa test` | Spin a demo wheel that only you can see |
 | `/ffa show` / `/ffa hide` | Open or close the wheel window |

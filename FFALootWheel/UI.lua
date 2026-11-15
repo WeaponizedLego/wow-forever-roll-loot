@@ -232,21 +232,80 @@ function UI.Header(f, title)
     return header
 end
 
+----------------------------------------------------------------------
+-- Where windows stand
+----------------------------------------------------------------------
+-- A window the player has dragged stays where they left it, also after a reload or a
+-- new login. The spot is kept per window name in the saved settings as the place of
+-- its top left corner, so a window that grows with its contents grows downwards.
+local windows = {} -- every window made here, for /ffa resetpos
+
+local function SavedSpot(f)
+    local name, db = f:GetName(), ns.db
+    local spot = name and db and type(db.windows) == "table" and db.windows[name]
+    if type(spot) == "table" and type(spot.left) == "number" and type(spot.top) == "number" then return spot end
+end
+
+-- Put a window where the player left it. Returns false when it was never moved.
+function UI.RestoreWindow(f)
+    local spot = SavedSpot(f)
+    if not spot then return false end
+    f:ClearAllPoints()
+    f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", spot.left, spot.top)
+    return true
+end
+
+-- Where the player left it, or else where the window starts out (`f.place`).
+function UI.PlaceWindow(f)
+    if UI.RestoreWindow(f) then return end
+    f:ClearAllPoints()
+    f.place(f)
+end
+
+local function OnDragStop(f)
+    f:StopMovingOrSizing()
+    local left, top = f:GetLeft(), f:GetTop()
+    if type(left) ~= "number" or type(top) ~= "number" then return end
+    -- The game may leave a dragged window hanging from another edge; hang it from its
+    -- top left corner again.
+    f:ClearAllPoints()
+    f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+    local name, db = f:GetName(), ns.db
+    if name and db then
+        if type(db.windows) ~= "table" then db.windows = {} end
+        db.windows[name] = { left = left, top = top }
+    end
+end
+
+local function Centre(f)
+    f:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
+end
+
+ns.Command("resetpos", function()
+    if ns.db then ns.db.windows = {} end
+    for _, f in ipairs(windows) do UI.PlaceWindow(f) end
+    ns.Print("Windows are back where they started.")
+end, "/ffa resetpos - put the windows back where they started")
+
 -- A whole window in the addon's look: hidden, movable by dragging, closed by its cross
 -- and by Escape, with the panel and heading drawn. `name` is its global frame name.
 -- Content goes below y = -62; the side margin used everywhere is 22.
-function UI.Window(name, width, height, title)
+-- `place(f)` anchors the window where it starts out (the middle of the screen when
+-- left out); a spot the player dragged it to takes precedence and is remembered.
+function UI.Window(name, width, height, title, place)
     local f = CreateFrame("Frame", name, UIParent)
     f:SetSize(width, height)
     f:SetScale(UI.SCALE)
-    f:SetPoint("CENTER", 0, 40)
+    f.place = place or Centre
+    UI.PlaceWindow(f)
+    windows[#windows + 1] = f
     f:SetFrameStrata("HIGH")
     f:SetClampedToScreen(true)
     f:SetMovable(true)
     f:EnableMouse(true)
     f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", f.StartMoving)
-    f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    f:SetScript("OnDragStop", OnDragStop)
     f:Hide()
     UI.Panel(f)
     f.header = UI.Header(f, title)

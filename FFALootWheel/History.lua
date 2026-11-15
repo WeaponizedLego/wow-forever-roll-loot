@@ -112,20 +112,11 @@ end
 
 local function CreateHistoryFrame()
     -- Panel, title, close button, dragging and Escape come with the shared window.
-    local f = UI.Window("FFALootWheelHistoryFrame", WIDTH, TOP + MIN_LIST + FOOT, "Loot This Run")
-    -- Beside the wheel window instead of on top of it, and hung from its top edge, so
-    -- that it grows downwards when the list gets longer.
-    f:ClearAllPoints()
-    f:SetPoint("TOPLEFT", UIParent, "CENTER", 210, 350)
-    f:SetScript("OnDragStop", function(self)
-        self:StopMovingOrSizing()
-        -- The game may leave a dragged window hanging from another edge; hang it from
-        -- the top again.
-        local left, top = self:GetLeft(), self:GetTop()
-        if left and top then
-            self:ClearAllPoints()
-            self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
-        end
+    -- It starts out beside the wheel window instead of on top of it, hung from its top
+    -- edge so that it grows downwards when the list gets longer. Once dragged, the
+    -- shared window remembers the spot.
+    local f = UI.Window("FFALootWheelHistoryFrame", WIDTH, TOP + MIN_LIST + FOOT, "Loot This Run", function(self)
+        self:SetPoint("TOPLEFT", UIParent, "CENTER", 210, 350)
     end)
 
     f.summary = Text(f, FONT_SMALL, 13, C.muted)

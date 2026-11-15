@@ -43,6 +43,7 @@ With auto-loot on, whoever opens the corpse picks the item up before the wheel h
 | `/ffa materials on\|off` | Leader: roll crafting materials too (off by default) |
 | `/ffa announce on\|off` | Leader: post winners in group chat |
 | `/ffa minimap` | Hide or show the minimap button |
+| `/ffa resetpos` | Put the windows back where they started (they remember where you drag them) |
 | `/ffa clear` | Wipe the win history |
 | `/ffa test` | Spin a demo wheel only you can see |
 | `/ffa show` / `/ffa hide` | Open or close the wheel window |

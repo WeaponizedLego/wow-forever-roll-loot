@@ -2,10 +2,14 @@
 ## Title: FFA Loot Wheel
 ## Notes: Spins a synced wheel for loot when the group uses Free For All. The party leader owns the roll.
 ## Author: WeaponizedLego
-## Version: 1.0.0
+## Version: 1.1.0
 ## SavedVariables: FFALootWheelDB
 
 Core.lua
 Comm.lua
 Roll.lua
+UI.lua
 Wheel.lua
+History.lua
+Trade.lua
+Minimap.lua

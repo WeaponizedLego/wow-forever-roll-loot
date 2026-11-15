@@ -1,17 +1,36 @@
 -- FFA Loot Wheel: the wheel window and its animation.
 -- Every client gets the same numbers from the leader (winner slice, position inside the
 -- slice, number of turns, duration), so every wheel stops in exactly the same place.
+--
+-- The window is drawn without any image files: discs are solid colours behind a round
+-- mask, and everything that turns with the wheel (slice tints, the class-coloured rim
+-- band, spokes) is made of straight lines that are moved every frame.
 local ADDON, ns = ...
 
 local Wheel = {}
 ns.Wheel = Wheel
 
-local RADIUS = 150
-local POINTER = math.pi / 2 -- the pointer sits at the top of the wheel
+local unpack = unpack or table.unpack
+
+local RIM = 150              -- outer radius of the wheel
+local BAND = 142             -- middle of the class-coloured band
+local FACE = 137             -- radius of the wheel's face
+local LABEL = 92             -- how far out the names sit
+local POINTER = math.pi / 2  -- the pointer sits at the top of the wheel
 local TWO_PI = math.pi * 2
-local HOLD = 2              -- seconds the result stays up before the window closes or the next spin starts
+local HOLD = 2               -- seconds the result stays up before the window closes or the next spin starts
+local WEDGE = 10             -- thickness of the lines a slice's tint is built from
+local MAX_TINTED = 12        -- with more players than this the slices are too thin to tint
+
+local UI = ns.UI
+local C = UI.C
+local FONT_TITLE, FONT_CAPS, FONT_SMALL = UI.FONT_TITLE, UI.FONT_CAPS, UI.FONT_SMALL
+local Mix, Readable, SetFont, Text, Solid, Diamond, Disc = UI.Mix, UI.Readable, UI.SetFont, UI.Text, UI.Solid, UI.Diamond, UI.Disc
+local QualityColor, ItemText, Truncate = UI.QualityColor, UI.ItemText, UI.Truncate
 
 local frame, labels, spokes = nil, {}, {}
+local bandLines, wedgeLines = {}, {}
+local band, wedges = {}, {} -- what the lines stand for in the spin being shown
 local queue = {}
 local current -- the spin being played
 
@@ -19,62 +38,36 @@ local function PlaySoundSafe(id)
     if PlaySound then pcall(PlaySound, id, "SFX") end
 end
 
--- Cut long names without splitting a UTF-8 character.
-local function Truncate(text, maxChars)
-    local out, n = {}, 0
-    for char in text:gmatch("[\1-\127\194-\244][\128-\191]*") do
-        n = n + 1
-        if n > maxChars then break end
-        out[n] = char
-    end
-    return table.concat(out)
+local function SliceColor(spin, i)
+    return UI.ClassColor(spin.names[i], i)
 end
 
 ----------------------------------------------------------------------
 -- Window
 ----------------------------------------------------------------------
 local function CreateWheelFrame()
-    local f = CreateFrame("Frame", "FFALootWheelFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    f:SetSize(380, 500)
-    f:SetPoint("CENTER", 0, 60)
-    f:SetFrameStrata("HIGH")
-    f:SetClampedToScreen(true)
-    f:SetMovable(true)
-    f:EnableMouse(true)
-    f:RegisterForDrag("LeftButton")
-    f:SetScript("OnDragStart", f.StartMoving)
-    f:SetScript("OnDragStop", f.StopMovingOrSizing)
-    if f.SetBackdrop then
-        f:SetBackdrop({
-            bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
-            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-            edgeSize = 16,
-            insets = { left = 4, right = 4, top = 4, bottom = 4 },
-        })
-        f:SetBackdropColor(0.04, 0.04, 0.07, 0.94)
-        f:SetBackdropBorderColor(1, 0.82, 0, 0.9)
-    end
-    f:Hide()
+    -- Panel, title, close button, dragging and Escape come with the shared window.
+    local f = UI.Window("FFALootWheelFrame", 400, 620, "FFA Loot Wheel")
 
-    local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", 0, 0)
-
-    f.header = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    f.header:SetPoint("TOP", 0, -12)
-    f.header:SetText("FFA Loot Wheel")
-
-    -- Item being rolled, with a tooltip on hover.
+    -- Item being rolled: icon in a quality-coloured border, name, and a line under it.
     local item = CreateFrame("Button", nil, f)
-    item:SetSize(330, 32)
-    item:SetPoint("TOP", 0, -30)
+    item:SetSize(356, 42)
+    item:SetPoint("TOP", 0, -66)
+    item.border = Solid(item, "BACKGROUND", 0, C.ivory)
+    item.border:SetSize(42, 42)
+    item.border:SetPoint("LEFT")
     item.icon = item:CreateTexture(nil, "ARTWORK")
-    item.icon:SetSize(30, 30)
-    item.icon:SetPoint("LEFT", 0, 0)
-    item.text = item:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    item.text:SetPoint("LEFT", item.icon, "RIGHT", 8, 0)
-    item.text:SetPoint("RIGHT", 0, 0)
+    item.icon:SetSize(38, 38)
+    item.icon:SetPoint("CENTER", item.border)
+    item.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    item.text = Text(item, FONT_TITLE, 19, C.ivory)
+    item.text:SetPoint("TOPLEFT", item.border, "TOPRIGHT", 12, -1)
+    item.text:SetPoint("TOPRIGHT", item, "TOPRIGHT", 0, -1)
     item.text:SetJustifyH("LEFT")
-    item.text:SetWordWrap(false)
+    item.sub = Text(item, FONT_SMALL, 13, C.muted)
+    item.sub:SetPoint("BOTTOMLEFT", item.border, "BOTTOMRIGHT", 12, 2)
+    item.sub:SetPoint("BOTTOMRIGHT", item, "BOTTOMRIGHT", 0, 2)
+    item.sub:SetJustifyH("LEFT")
     item:SetScript("OnEnter", function(self)
         if self.link and self.link:find("|H", 1, true) then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -85,55 +78,67 @@ local function CreateWheelFrame()
     item:SetScript("OnLeave", function() GameTooltip:Hide() end)
     f.item = item
 
-    -- The wheel: a gold rim, a dark disc, spokes between the slices and one name per slice.
+    -- The wheel. From the outside in: gold rim, class-coloured band, a dark gap, the face.
     local wheel = CreateFrame("Frame", nil, f)
-    wheel:SetSize(RADIUS * 2, RADIUS * 2)
-    wheel:SetPoint("TOP", 0, -84)
+    wheel:SetSize(RIM * 2, RIM * 2)
+    wheel:SetPoint("TOP", 0, -140)
     f.wheel = wheel
+    Disc(wheel, "BACKGROUND", -8, RIM * 2, C.gold)
+    Disc(wheel, "BACKGROUND", -7, RIM * 2 - 4, C.border)
+    -- (the band's lines are on BORDER, the slice tints on ARTWORK 1, the spokes on ARTWORK 3)
+    Disc(wheel, "ARTWORK", -2, 278, C.gap)
+    Disc(wheel, "ARTWORK", -1, FACE * 2, C.face)
 
-    local function Disc(layer, sublevel, size, r, g, b, a)
-        local tex = wheel:CreateTexture(nil, layer, nil, sublevel)
-        tex:SetSize(size, size)
-        tex:SetPoint("CENTER")
-        tex:SetColorTexture(r, g, b, a)
-        -- Round it off with a circular mask where the client supports masks.
-        if wheel.CreateMaskTexture then
-            local mask = wheel:CreateMaskTexture()
-            mask:SetAllPoints(tex)
-            local ok = pcall(mask.SetTexture, mask, "Interface\\CHARACTERFRAME\\TempPortraitAlphaMask",
-                "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-            if ok then tex:AddMaskTexture(mask) end
-        end
-        return tex
+    -- A thin ring around the hub. It does not turn, so it is drawn once.
+    for i = 0, 35 do
+        local a, b = i * TWO_PI / 36, (i + 1) * TWO_PI / 36
+        local arc = wheel:CreateLine(nil, "ARTWORK", nil, 4)
+        arc:SetThickness(1)
+        arc:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 0.35)
+        arc:SetStartPoint("CENTER", wheel, math.cos(a) * 44, math.sin(a) * 44)
+        arc:SetEndPoint("CENTER", wheel, math.cos(b) * 44, math.sin(b) * 44)
     end
-    Disc("BACKGROUND", 1, RADIUS * 2 + 10, 1, 0.82, 0, 1)
-    Disc("BACKGROUND", 2, RADIUS * 2, 0.10, 0.10, 0.16, 1)
-    Disc("OVERLAY", 6, 22, 1, 0.82, 0, 1) -- hub
+    Disc(wheel, "OVERLAY", 4, 30, C.border)
+    Disc(wheel, "OVERLAY", 5, 24, C.gold)
+    Disc(wheel, "OVERLAY", 6, 8, C.hub)
 
-    -- Pointer: a red needle at the top, reaching into the wheel.
-    local needle = f:CreateTexture(nil, "OVERLAY", nil, 7)
-    needle:SetColorTexture(1, 0.15, 0.15, 1)
-    needle:SetSize(5, 34)
-    needle:SetPoint("CENTER", wheel, "TOP", 0, -8)
-    local cap = f:CreateTexture(nil, "OVERLAY", nil, 7)
-    cap:SetColorTexture(1, 0.15, 0.15, 1)
-    cap:SetSize(15, 7)
-    cap:SetPoint("BOTTOM", needle, "TOP", 0, 0)
+    -- Pointer: an ember diamond under a small gold cap, reaching into the rim.
+    local pointer = CreateFrame("Frame", nil, f)
+    pointer:SetSize(30, 30)
+    pointer:SetPoint("CENTER", wheel, "TOP", 0, 0)
+    pointer:SetFrameLevel((wheel:GetFrameLevel() or 0) + 5)
+    Diamond(pointer, "ARTWORK", 0, 20, C.outline):SetPoint("CENTER")
+    Diamond(pointer, "ARTWORK", 1, 18, C.emberEdge):SetPoint("CENTER")
+    Diamond(pointer, "ARTWORK", 2, 14, C.ember):SetPoint("CENTER")
+    local capEdge = Solid(pointer, "ARTWORK", 3, C.outline)
+    capEdge:SetSize(28, 9)
+    capEdge:SetPoint("CENTER", 0, 13)
+    local cap = Solid(pointer, "ARTWORK", 4, C.gold)
+    cap:SetSize(26, 7)
+    cap:SetPoint("CENTER", 0, 13)
 
-    f.result = f:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
-    f.result:SetPoint("TOP", wheel, "BOTTOM", 0, -16)
-    f.result:SetWidth(350)
-    f.result:SetWordWrap(false)
+    -- Under the wheel: a small label, the big line and a line of detail.
+    f.statusLabel = Text(f, FONT_CAPS, 12, C.label)
+    f.statusLabel:SetPoint("TOP", wheel, "BOTTOM", 0, -16)
+    f.result = Text(f, FONT_TITLE, 24, C.muted)
+    f.result:SetPoint("TOP", f.statusLabel, "BOTTOM", 0, -6)
+    f.info = Text(f, FONT_SMALL, 14, C.muted)
+    f.info:SetPoint("TOP", f.result, "BOTTOM", 0, -7)
+    f.info:SetWidth(356)
 
-    f.info = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    f.info:SetPoint("TOP", f.result, "BOTTOM", 0, -8)
+    -- Footer: the win before this one.
+    local footRule = Solid(f, "ARTWORK", 0, C.hairline)
+    footRule:SetHeight(1)
+    footRule:SetPoint("BOTTOMLEFT", 22, 40)
+    footRule:SetPoint("BOTTOMRIGHT", -22, 40)
+    f.recentLabel = Text(f, FONT_CAPS, 11, C.label)
+    f.recentLabel:SetPoint("BOTTOMLEFT", 22, 18)
+    f.recentLabel:SetText("Last win")
+    f.recent = Text(f, FONT_SMALL, 13, C.soft)
+    f.recent:SetPoint("BOTTOMRIGHT", -22, 18)
+    f.recent:SetPoint("BOTTOMLEFT", f.recentLabel, "BOTTOMRIGHT", 12, 0)
+    f.recent:SetJustifyH("RIGHT")
 
-    f.recent = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    f.recent:SetPoint("BOTTOM", 0, 12)
-    f.recent:SetWidth(350)
-    f.recent:SetJustifyH("CENTER")
-
-    if UISpecialFrames then table.insert(UISpecialFrames, "FFALootWheelFrame") end -- Esc closes it
     return f
 end
 
@@ -142,79 +147,180 @@ local function EnsureFrame()
     return frame
 end
 
-local function ItemIcon(link)
-    local icon
-    if C_Item and C_Item.GetItemIconByID then
-        local ok, result = pcall(C_Item.GetItemIconByID, link)
-        if ok then icon = result end
-    end
-    if not icon and GetItemIcon then
-        local ok, result = pcall(GetItemIcon, link)
-        if ok then icon = result end
-    end
-    return icon or "Interface\\Icons\\INV_Misc_QuestionMark"
+local function ShowLastWin()
+    local history = ns.db and ns.db.history or {}
+    local last = history[#history]
+    frame.recentLabel:SetShown(last ~= nil)
+    frame.recent:SetText(last and (ns.Short(last.winner) .. "  ·  " .. ItemText(last.link)) or "")
 end
 
-local function RecentText()
-    local history = ns.db and ns.db.history or {}
-    local lines = {}
-    for i = #history, math.max(#history - 2, 1), -1 do
-        lines[#lines + 1] = ns.Short(history[i].winner) .. " - " .. history[i].link
-    end
-    if #lines == 0 then return "" end
-    return "Recent: " .. table.concat(lines, "\n")
+-- The line under the item's name: its quality and, once known, who picked it up.
+local function ShowItemLine(spin)
+    local _, quality = QualityColor(spin.link)
+    local parts = {}
+    if quality and _G["ITEM_QUALITY" .. quality .. "_DESC"] then parts[#parts + 1] = _G["ITEM_QUALITY" .. quality .. "_DESC"] end
+    local holder = ns.HolderName and ns.HolderName(spin)
+    if holder then parts[#parts + 1] = "picked up by " .. ns.Short(holder) end
+    if spin.test then parts[#parts + 1] = "demo" end
+    frame.item.sub:SetText(table.concat(parts, "  ·  "))
 end
 
 ----------------------------------------------------------------------
 -- Drawing
 ----------------------------------------------------------------------
+local function Line(pool, i, layer, sublevel, thickness)
+    local line = pool[i]
+    if not line then
+        line = frame.wheel:CreateLine(nil, layer, nil, sublevel)
+        pool[i] = line
+    end
+    line:SetThickness(thickness)
+    line:Show()
+    return line
+end
+
+-- Colour the turning parts. While spinning every slice shows its class colour; once
+-- the wheel has stopped the winner's slice is lit and the others fade back.
+local function Paint(spin)
+    local n = #spin.names
+    local done = spin.done
+    local fontSize = (n <= 8 and 16) or (n <= 16 and 13) or (n <= 25 and 11) or 9
+    for i = 1, n do
+        local color = spin.colors[i]
+        local won = done and i == spin.winner
+        if won then
+            SetFont(labels[i], FONT_TITLE, fontSize + (n <= 8 and 5 or 3))
+            labels[i]:SetTextColor(unpack(C.bright))
+        elseif done then
+            SetFont(labels[i], FONT_TITLE, fontSize - 1)
+            labels[i]:SetTextColor(Mix({ Readable(color) }, C.grey, 0.4))
+        else
+            SetFont(labels[i], FONT_TITLE, fontSize)
+            labels[i]:SetTextColor(Readable(color))
+        end
+    end
+    for _, part in ipairs(band) do
+        local color = spin.colors[part.slice]
+        if done and part.slice ~= spin.winner then
+            part.line:SetColorTexture(Mix(C.face, color, 0.35))
+        else
+            part.line:SetColorTexture(color[1], color[2], color[3], 1)
+        end
+    end
+    for _, part in ipairs(wedges) do
+        local share = 0.14
+        if done then share = (part.slice == spin.winner) and 0.34 or 0.05 end
+        part.line:SetColorTexture(Mix(C.face, spin.colors[part.slice], share))
+    end
+end
+
 local function Layout(spin)
     local f = EnsureFrame()
     local n = #spin.names
-    local fontSize = (n <= 8 and 14) or (n <= 16 and 12) or (n <= 25 and 10) or 8
+    local slice = TWO_PI / n
     local maxChars = (n <= 12 and 14) or (n <= 25 and 10) or 7
+    spin.colors = {}
+
     for i = 1, math.max(n, #labels) do
-        local label, spoke = labels[i], spokes[i]
         if i <= n then
-            if not label then
-                label = f.wheel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-                labels[i] = label
-                spoke = f.wheel:CreateLine(nil, "ARTWORK")
-                spoke:SetThickness(2)
-                spokes[i] = spoke
+            spin.colors[i] = SliceColor(spin, i)
+            if not labels[i] then
+                labels[i] = Text(f.wheel, FONT_TITLE, 16, C.ivory)
+                spokes[i] = f.wheel:CreateLine(nil, "ARTWORK", nil, 3)
+                spokes[i]:SetThickness(1.5)
+                spokes[i]:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 0.75)
             end
-            label:SetFont(STANDARD_TEXT_FONT, fontSize, "OUTLINE")
-            label:SetText(Truncate(spin.names[i]:match("^[^%-]+") or spin.names[i], maxChars))
-            label:SetTextColor(ns.ClassColor(spin.names[i]))
-            label:Show()
-            spoke:SetColorTexture(1, 0.82, 0, 0.55)
-            spoke:SetShown(n > 1)
-        elseif label then
-            label:Hide()
-            spoke:Hide()
+            labels[i]:SetText(Truncate(spin.names[i]:match("^[^%-]+") or spin.names[i], maxChars))
+            labels[i]:Show()
+            spokes[i]:SetShown(n > 1)
+        elseif labels[i] then
+            labels[i]:Hide()
+            spokes[i]:Hide()
         end
     end
+
+    -- The class-coloured band: each slice's arc as a few short straight pieces.
+    band = {}
+    local pieces = math.max(1, math.floor(60 / n))
+    for i = 1, n do
+        for k = 0, pieces - 1 do
+            band[#band + 1] = {
+                line = Line(bandLines, #band + 1, "BORDER", 0, 6),
+                slice = i,
+                from = (i - 1) * slice + k * slice / pieces,
+                to = (i - 1) * slice + (k + 1) * slice / pieces,
+            }
+        end
+    end
+    for i = #band + 1, #bandLines do bandLines[i]:Hide() end
+
+    -- The tint of each slice: a fan of thick lines from the hub to the edge of the face.
+    -- The two outermost lines of a slice run alongside its spokes (`side`), so the tint
+    -- ends exactly on them. A line between them starts only where the slice has become
+    -- wide enough to hold it (`from`), or it would stick out into the next slice near
+    -- the hub; closer in, the two side lines cover the slice by themselves.
+    wedges = {}
+    if n <= MAX_TINTED then
+        local steps = math.max(1, math.ceil(slice / math.rad(4)))
+        for i = 1, n do
+            local start = (i - 1) * slice
+            wedges[#wedges + 1] = { line = Line(wedgeLines, #wedges + 1, "ARTWORK", 1, WEDGE), slice = i, at = start, side = 1, from = 0 }
+            wedges[#wedges + 1] = { line = Line(wedgeLines, #wedges + 1, "ARTWORK", 1, WEDGE), slice = i, at = start + slice, side = -1, from = 0 }
+            for k = 1, steps - 1 do
+                local offset = k * slice / steps
+                local toSpoke = math.min(offset, slice - offset, math.pi / 2)
+                wedges[#wedges + 1] = {
+                    line = Line(wedgeLines, #wedges + 1, "ARTWORK", 1, WEDGE), slice = i, at = start + offset, side = 0,
+                    from = math.min((WEDGE / 2) / math.sin(toSpoke), FACE - 1),
+                }
+            end
+        end
+    end
+    for i = #wedges + 1, #wedgeLines do wedgeLines[i]:Hide() end
+
+    Paint(spin)
+
+    local color = QualityColor(spin.link)
     f.item.link = spin.link
-    f.item.icon:SetTexture(ItemIcon(spin.link))
-    f.item.text:SetText(spin.link)
-    f.result:SetText("|cffaaaaaaSpinning...|r")
-    f.info:SetText(n .. " players  -  roll by " .. ns.Short(spin.owner) .. (spin.test and "  -  DEMO" or ""))
-    f.recent:SetText(RecentText())
+    f.item.border:SetColorTexture(color[1], color[2], color[3], 1)
+    f.item.icon:SetTexture(UI.ItemIcon(spin.link))
+    f.item.text:SetText(ItemText(spin.link))
+    ShowItemLine(spin)
+    f.statusLabel:SetText("Spinning")
+    SetFont(f.result, FONT_TITLE, 24)
+    f.result:SetTextColor(unpack(C.muted))
+    f.result:SetText("Who gets it?")
+    f.info:SetTextColor(unpack(C.muted))
+    f.info:SetText(n .. " players  ·  roll by " .. ns.Short(spin.owner))
+    ShowLastWin()
 end
 
 -- Slice i covers the angles from angle+(i-1)*slice to angle+i*slice.
 local function Draw(spin, angle)
     if not frame or not frame:IsShown() then return end
+    local wheel = frame.wheel
     local n = #spin.names
     local slice = TWO_PI / n
-    local labelRadius = RADIUS * (n == 1 and 0 or 0.66)
     for i = 1, n do
         local edge = angle + (i - 1) * slice
-        spokes[i]:SetStartPoint("CENTER", frame.wheel, 0, 0)
-        spokes[i]:SetEndPoint("CENTER", frame.wheel, math.cos(edge) * RADIUS, math.sin(edge) * RADIUS)
+        spokes[i]:SetStartPoint("CENTER", wheel, 0, 0)
+        spokes[i]:SetEndPoint("CENTER", wheel, math.cos(edge) * FACE, math.sin(edge) * FACE)
         local middle = edge + slice / 2
         labels[i]:ClearAllPoints()
-        labels[i]:SetPoint("CENTER", frame.wheel, "CENTER", math.cos(middle) * labelRadius, math.sin(middle) * labelRadius)
+        labels[i]:SetPoint("CENTER", wheel, "CENTER", math.cos(middle) * LABEL, math.sin(middle) * LABEL)
+    end
+    for _, part in ipairs(band) do
+        local a, b = angle + part.from, angle + part.to
+        part.line:SetStartPoint("CENTER", wheel, math.cos(a) * BAND, math.sin(a) * BAND)
+        part.line:SetEndPoint("CENTER", wheel, math.cos(b) * BAND, math.sin(b) * BAND)
+    end
+    for _, part in ipairs(wedges) do
+        local a = angle + part.at
+        local x, y = math.cos(a), math.sin(a)
+        -- A side line is shifted half its thickness into its own slice.
+        local dx, dy = -y * part.side * WEDGE / 2, x * part.side * WEDGE / 2
+        part.line:SetStartPoint("CENTER", wheel, x * part.from + dx, y * part.from + dy)
+        part.line:SetEndPoint("CENTER", wheel, x * FACE + dx, y * FACE + dy)
     end
 end
 
@@ -233,20 +339,18 @@ end
 local function Finish(spin)
     spin.done = true
     local winner = spin.names[spin.winner]
-    if frame then
-        local label = labels[spin.winner]
-        if label then
-            label:SetFont(STANDARD_TEXT_FONT, 18, "OUTLINE")
-            label:SetTextColor(0.3, 1, 0.3)
-        end
-        frame.result:SetText("|cff40ff40" .. ns.Short(winner) .. " wins!|r")
-    end
     PlaySoundSafe(SOUNDKIT and SOUNDKIT.RAID_WARNING or 8959)
     local note = ns.OnSpinFinished(spin)
-    if frame then
-        if note then frame.info:SetText(note) end
-        frame.recent:SetText(RecentText())
-    end
+    if not frame then return end
+    Paint(spin)
+    frame.statusLabel:SetText(spin.test and "Demo winner" or "Winner")
+    SetFont(frame.result, FONT_TITLE, 28)
+    frame.result:SetTextColor(Readable(spin.colors[spin.winner]))
+    frame.result:SetText(ns.Short(winner))
+    if (frame.result:GetStringWidth() or 0) > 356 then SetFont(frame.result, FONT_TITLE, 21) end
+    frame.info:SetTextColor(unpack(C.ivory))
+    frame.info:SetText(note or "")
+    ShowItemLine(spin)
 end
 
 local function StartNext()
@@ -297,12 +401,16 @@ end
 function Wheel.Show()
     EnsureFrame()
     if not current then
-        frame.item.text:SetText("")
-        frame.result:SetText("|cffaaaaaaWaiting for loot...|r")
-        frame.info:SetText(ns.active and "Free For All is on" or "Inactive (needs a group on Free For All)")
-        frame.recent:SetText(RecentText())
+        frame.statusLabel:SetText(ns.active and "Free For All is on" or "Inactive")
+        SetFont(frame.result, FONT_TITLE, 24)
+        frame.result:SetTextColor(unpack(C.muted))
+        frame.result:SetText("Waiting for loot")
+        frame.info:SetTextColor(unpack(C.muted))
+        frame.info:SetText(ns.active and "The next drop spins here" or "Needs a group on Free For All")
+        ShowLastWin()
     end
     frame:Show()
+    if current then Draw(current, AngleAt(current, current.elapsed)) end
 end
 
 function Wheel.Hide()

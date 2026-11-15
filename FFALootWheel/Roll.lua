@@ -112,8 +112,11 @@ local function ScanLoot()
             local fromCreature = not guid or guid:find("^Creature") or guid:find("^Vehicle")
             local isItem = slotType == nil or slotType == 1
             if fromCreature and isItem and not isQuestItem and type(quality) == "number" and quality >= 2 then
-                local key = guid and Hash(guid .. link) or "0"
-                local mine = key .. link
+                -- The same item's link is written differently for each player who looks at
+                -- it, so the corpse's item is named by item id and name, never by its link.
+                local item = ItemKey(link)
+                local key = guid and Hash(guid .. item) or "0"
+                local mine = key .. item
                 -- Without a corpse id we can only tell repeats apart by time.
                 local age = reported[mine] and (time() - reported[mine])
                 if not age or (key == "0" and age > 60) then
@@ -140,7 +143,9 @@ ns.On("LOOT_OPENED", ScanLoot)
 local handled = {}     -- corpse item id -> time it was rolled
 local expected = {}    -- item key -> { n = pick-up lines still to come, t = time }
 local chatRolled = {}  -- item key -> time a roll was started from a chat line
+local corpseRolled = {} -- item key -> time a roll was started from a corpse report
 local sequence = 0
+local SAME_DROP = 10   -- seconds within which two corpse reports of one item are the same drop
 
 function ns.StartRoll(link)
     ns.Refresh()
@@ -174,16 +179,20 @@ function ns.OfferItem(link, quality, key, looter)
     if quality < (ns.db.minQuality or 2) then return end
     if Unwanted(link) then return end
     Prune(handled, REMEMBER)
-    local id = key .. link
+    Prune(corpseRolled, REMEMBER)
+    local item = ItemKey(link)
+    local id = key .. item
     local age = handled[id] and (time() - handled[id])
     if age and (key ~= "0" or age <= 60) then return end -- someone already reported this drop
     handled[id] = time()
-    local item = ItemKey(link)
+    -- Version 1.0 named a corpse's item by its link, which differs per player, so two
+    -- members' reports of one drop did not match and it was rolled twice. A member
+    -- still on that version is caught here: the same item again within a few seconds.
+    if corpseRolled[item] and time() - corpseRolled[item] <= SAME_DROP then return end
     -- Already rolled a moment ago from the "receives loot" line of the same pick-up.
-    if chatRolled[item] and time() - chatRolled[item] <= PAIR_WINDOW then
-        chatRolled[item] = nil
-        return
-    end
+    -- (Not cleared: a second member's report of that corpse must be swallowed too.)
+    if chatRolled[item] and time() - chatRolled[item] <= PAIR_WINDOW then return end
+    corpseRolled[item] = time()
     local waiting = expected[item]
     expected[item] = { n = (waiting and waiting.n or 0) + 1, t = time() }
     ns.StartRoll(link)
@@ -226,14 +235,16 @@ local function Lead(format, fallback)
     return format:match("^(.-)%%s") or fallback
 end
 
--- Who a loot line is about: a roster name, or nil when it is not a plain "receives loot" line.
+-- Who a loot line is about: a roster name. Nil when nobody in the group fits; the second
+-- value then says whether it was a "receives loot" line at all (quest rewards, crafted
+-- and bought items arrive on the same event with other wording and are none of our business).
 local function Looter(text, sender)
     local selfLead = Lead(LOOT_ITEM_SELF, "You receive loot: ")
     if text:sub(1, #selfLead) == selfLead then return ns.PlayerFull() end
     local middle = Between(LOOT_ITEM, " receives loot: ")
     local at = text:find(middle, 1, true)
-    if not at then return nil end
-    return ns.Resolve(text:sub(1, at - 1)) or ns.Resolve(sender)
+    if not at then return nil, false end
+    return ns.Resolve(text:sub(1, at - 1)) or ns.Resolve(sender), true
 end
 
 ns.On("CHAT_MSG_LOOT", function(text, playerName, _, _, playerName2)
@@ -244,14 +255,25 @@ ns.On("CHAT_MSG_LOOT", function(text, playerName, _, _, playerName2)
     if not quality or quality < 2 then return end
     local sender = (not ns.IsSecret(playerName2) and playerName2 ~= "" and playerName2) or
         (not ns.IsSecret(playerName) and playerName) or nil
-    local looter = Looter(text, sender)
+    local looter, wasLoot = Looter(text, sender)
     if not looter then
-        ns.Log("loot line not used: " .. text:gsub("|", "/"):sub(1, 90))
+        if wasLoot then ns.Log("loot line from nobody in the group: " .. text:gsub("|", "/"):sub(1, 90)) end
         return
     end
     local item = ItemKey(link)
     Prune(holders, REMEMBER)
     holders[item] = { name = looter, t = time() }
+    ns.Fire("PICKUP", looter, link, item)
+    -- A win that was announced as "still on the corpse" learns here who took the item.
+    local history = ns.db.history
+    for i = #history, math.max(#history - 30, 1), -1 do
+        local entry = history[i]
+        if not entry.holder and time() - entry.t <= REMEMBER and ItemKey(entry.link) == item then
+            entry.holder = looter
+            ns.Fire("HOLDER", entry)
+            break
+        end
+    end
 
     if not ns.IsLeader() then return end
     Prune(expected, REMEMBER)
@@ -278,6 +300,11 @@ local function HolderOf(spin)
     local holder = holders[ItemKey(spin.link)]
     if holder and holder.t >= spin.created - 60 then return holder.name end
 end
+
+-- For the other parts of the addon.
+ns.HolderName = HolderOf
+ns.LinkQuality = LinkQuality
+ns.ItemKey = ItemKey
 
 ----------------------------------------------------------------------
 -- Everyone: receive the leader's roll and spin the wheel
@@ -307,6 +334,7 @@ ns.comm.P = function(sender, payload)
 end
 
 ns.comm.S = function(sender, payload)
+    if not ns.IsEnabled() then return end -- switched off: no wheel, no record
     if not FromLeader(sender) then return end
     local id, count, winner, frac, turns, duration, winnerName, link =
         payload:match("^([^;]+);(%d+);(%d+);(%d+);(%d+);(%d+);([^;]+);(.+)$")
@@ -343,17 +371,18 @@ function ns.OnSpinFinished(spin)
     local holder = HolderOf(spin)
     local where, note
     if holder == winner then
-        where, note = " - already in their bags.", ns.Short(winner) .. " already has it"
+        where, note = " - already in their bags.", "Already in their bags"
     elseif holder then
-        where, note = " - " .. ns.Short(holder) .. " looted it, please trade it over.", ns.Short(holder) .. " has it - please trade"
+        where, note = " - " .. ns.Short(holder) .. " looted it, please trade it over.", ns.Short(holder) .. " has it  ·  please trade it over"
     else
-        where, note = " - go loot it!", "Still on the corpse - go loot it"
+        where, note = " - go loot it!", "Still on the corpse  ·  go loot it"
     end
-    ns.AddHistory(winner, spin.link)
+    local entry = ns.AddHistory(winner, spin.link, holder, spin.id)
     ns.Print(ns.Colored(winner) .. " wins " .. spin.link .. where)
     if spin.owner == ns.PlayerFull() and ns.db.announce then
         ns.SendChat("FFA Wheel: " .. ns.Short(winner) .. " wins " .. spin.link .. where)
     end
+    ns.Fire("WIN", entry, spin)
     return note
 end
 

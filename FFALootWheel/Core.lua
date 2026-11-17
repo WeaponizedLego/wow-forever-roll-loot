@@ -1,7 +1,7 @@
 -- FFA Loot Wheel: core. Shared helpers, group roster, Free For All detection, slash commands.
 local ADDON, ns = ...
 
-ns.VERSION = "1.1.0"
+ns.VERSION = "1.1.1"
 ns.PREFIX = "FFALW"
 ns.active = false -- true while we are in a group that uses Free For All
 ns.roster = { list = {}, info = {}, alias = {} }

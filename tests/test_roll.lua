@@ -113,7 +113,7 @@ H.section("11. commands run without errors")
 for _, cmd in ipairs({ "", "status", "who", "history", "history 3", "announce off", "test", "show", "hide" }) do glen.slash(cmd) end
 H.pump(14)
 H.check(H.has(glen.out, "Demo: "), "demo spin finished")
-H.check(H.has(glen.out, "Bob.*v1%.1%.0") and H.has(glen.out, "Ann.*not found"), "/ffa who shows Bob has it and Ann does not")
+H.check(H.has(glen.out, "Bob.*v" .. glen.ns.VERSION:gsub("%.", "%%.")) and H.has(glen.out, "Ann.*not found"), "/ffa who shows Bob has it and Ann does not")
 H.check(#glen.env.FFALootWheelDB.history == 7, "demo spin not recorded")
 
 local function wins() return #glen.env.FFALootWheelDB.history end

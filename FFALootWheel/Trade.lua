@@ -28,10 +28,11 @@ local UI = ns.UI
 local C = UI.C
 
 local KEEP = 200   -- hand-overs kept in the saved ledger
+local EXPIRE = 24 * 3600 -- an open hand-over this old is closed at the next login
 local WAIT = 1.5   -- seconds the game gets to show an item that was dropped on a trade slot
 local MARGIN = 22  -- the side margin every window uses
 local ROW_H = 36   -- one item line of a list
-local HOW = { trade = "traded", hand = "marked done", dropped = "dropped" }
+local HOW = { trade = "traded", hand = "marked done", dropped = "dropped", expired = "expired" }
 
 local trade        -- the trade in progress, or the last one
 local popup, window
@@ -77,7 +78,8 @@ end
 --   key     ns.ItemKey(link) (for finding it in bags and in the trade window)
 --   t       when it came to be owed
 --   roll    the roll's id
---   done    nil while it is open, then "trade", "hand" (ticked off by hand) or "dropped"
+--   done    nil while it is open, then "trade", "hand" (ticked off by hand), "dropped",
+--           or "expired" (still open a day later, closed at login)
 --   doneAt  when that was
 
 -- The open hand-overs of one kind, oldest first; with `who`, only those with that player.
@@ -417,6 +419,7 @@ local function Render(f, lines)
     for i = rows + 1, #f.rows do f.rows[i]:Hide() end
     for i = texts + 1, #f.texts do f.texts[i]:Hide() end
     f:SetHeight(y + 14)
+    return y
 end
 
 local function NewList(name, width, title, place)
@@ -468,23 +471,29 @@ local function PutAll()
     end
 end
 
+-- Drop: this one will not be handed over (sold, used, given some other way). It moves to
+-- the settled ones, and the list loses the line.
+local function DropAction(entry)
+    return { "Drop", function() Trade.Settle(entry, "dropped") end }
+end
+
 local function PopupLines()
     local gives, gets = Survey()
     local lines, partner = {}, ns.Short(trade.partner)
     if #gives > 0 then lines[#lines + 1] = { head = "You hold for " .. partner } end
     for _, item in ipairs(gives) do
         local entry, state = item.entry, item.state
-        local line = { link = entry.link, sub = STATE[state] }
+        local line = { link = entry.link, sub = STATE[state], actions = { DropAction(entry) } }
         if state == "ready" then
             if trade.tried[entry] then line.sub = STATE.retry end
-            line.actions = { { "Put in", function() PutOne(entry) end } }
+            table.insert(line.actions, 1, { "Put in", function() PutOne(entry) end })
         end
         lines[#lines + 1] = line
     end
     -- What they owe me is only a reminder: it is theirs to put in.
     if #gets > 0 then lines[#lines + 1] = { head = partner .. " holds for you" } end
     for _, item in ipairs(gets) do
-        lines[#lines + 1] = { link = item.entry.link, sub = STATE[item.state] }
+        lines[#lines + 1] = { link = item.entry.link, sub = STATE[item.state], actions = { DropAction(item.entry) } }
     end
     return lines
 end
@@ -498,7 +507,7 @@ UpdatePopup = function()
     end
     if not popup then
         -- It starts out beside the game's trade window.
-        popup = NewList("FFALootWheelTradePopup", 330, "Hand-over", function(self)
+        popup = NewList("FFALootWheelTradePopup", 420, "Hand-over", function(self)
             if TradeFrame then
                 self:SetPoint("TOPLEFT", TradeFrame, "TOPRIGHT", 12, 0)
             else
@@ -613,10 +622,7 @@ local function WindowLines()
     end
     -- By hand: Done for an item given some other way, Drop for one that will not be handed over.
     local function actions(entry)
-        return {
-            { "Drop", function() Trade.Settle(entry, "dropped") end },
-            { "Done", function() Trade.Settle(entry, "hand") end },
-        }
+        return { DropAction(entry), { "Done", function() Trade.Settle(entry, "hand") end } }
     end
     section("You hold for others", Pending("give"), 6, "Nothing. An item you loot that someone else wins is listed here.", function(entry)
         return { link = entry.link, sub = "for " .. UI.PlayerText(entry.who) .. "  ·  " .. BagState(bags[entry.key]), actions = actions(entry) }
@@ -636,8 +642,56 @@ local function WindowLines()
     return lines
 end
 
+-- Clear all: drop every open hand-over at once. The first click only asks; a second one
+-- within CONFIRM seconds does it.
+local CONFIRM = 4
+local confirmAt -- when Clear all last asked
+
+local function ClearLabel()
+    local asking = confirmAt and GetTime() - confirmAt < CONFIRM
+    window.clear.label:SetText(asking and "Sure?" or "Clear all")
+end
+
+local function ClearAll()
+    if not (confirmAt and GetTime() - confirmAt < CONFIRM) then
+        local asked = GetTime()
+        confirmAt = asked
+        ClearLabel()
+        C_Timer.After(CONFIRM, function()
+            if confirmAt == asked then
+                confirmAt = nil
+                ClearLabel()
+            end
+        end)
+        return
+    end
+    confirmAt = nil
+    local now, n = time(), 0
+    for _, entry in ipairs(ns.db.trades) do
+        if not entry.done then
+            entry.done, entry.doneAt = "dropped", now
+            n = n + 1
+        end
+    end
+    ns.Log("hand-overs cleared: " .. n)
+    ns.Print("Cleared " .. (n == 1 and "1 open hand-over." or (n .. " open hand-overs.")))
+    Changed()
+end
+
+local function RenderWindow()
+    local y = Render(window, WindowLines())
+    local open = #Pending("give") + #Pending("get") > 0
+    window.clear:SetShown(open)
+    if open then
+        window.clear:ClearAllPoints()
+        window.clear:SetPoint("TOPRIGHT", window, "TOPRIGHT", -MARGIN, -(y + 4))
+        window:SetHeight(y + 44)
+    end
+    ClearLabel()
+end
+
 Changed = function()
-    if window and window:IsShown() and ns.db then Render(window, WindowLines()) end
+    if window and window:IsShown() and ns.db then RenderWindow() end
     UpdatePopup()
 end
 
@@ -648,9 +702,12 @@ function Trade.Show()
         window = NewList("FFALootWheelTradeFrame", 440, "Hand-overs", function(self)
             self:SetPoint("TOP", UIParent, "CENTER", 0, 300)
         end)
+        window.clear = UI.Button(window, 96, 22, "Clear all")
+        window.clear:SetScript("OnClick", ClearAll)
     end
+    confirmAt = nil
     window:Show()
-    Render(window, WindowLines())
+    RenderWindow()
 end
 
 function Trade.Hide()
@@ -668,6 +725,20 @@ ns.Listen("ROSTER", function() Changed() end)
 ns.On("PLAYER_LOGIN", function()
     local db = ns.db
     if type(db.trades) ~= "table" then db.trades = {} end
+    -- A hand-over still open a day after the roll will not happen any more: the group has
+    -- broken up. It is closed as "expired" and stays in the Settled list.
+    local now, expired = time(), 0
+    for _, entry in ipairs(db.trades) do
+        if not entry.done and now - (entry.t or 0) > EXPIRE then
+            entry.done, entry.doneAt = "expired", now
+            expired = expired + 1
+        end
+    end
+    if expired > 0 then
+        ns.Log("hand-overs expired: " .. expired)
+        ns.Print((expired == 1 and "1 hand-over" or (expired .. " hand-overs")) .. " older than a day " ..
+            (expired == 1 and "was" or "were") .. " taken off the list.")
+    end
     local held = #Pending("give")
     if held > 0 and ns.IsEnabled() then
         ns.Print("You are still holding " .. (held == 1 and "1 item" or (held .. " items")) .. " for other players. /ffa trade lists them.")

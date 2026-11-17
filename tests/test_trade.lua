@@ -408,4 +408,51 @@ H.pickup("Bob", LATER.theirs); H.pump(1)
 ok, winner = agrees(LATER)
 H.check(ok, "Bob picks it up afterwards and " .. tostring(winner) .. " had won: now it is in the ledgers")
 
+H.section("12. a login a day later closes what is still open")
+local day = 24 * 3600
+entry(again, "r30").t = math.floor(H.now()) - day - 60
+win(again, "Ann", "Glen", BELT, "r31")
+local before = entry(again, "r1").doneAt
+local later = H.newClient("Glen")
+later.env.FFALootWheelDB = again.env.FFALootWheelDB
+later.fire("PLAYER_LOGIN"); H.pump(1)
+H.check(entry(later, "r30").done == "expired", "a hand-over older than a day is closed as expired")
+H.check(entry(later, "r31").done == nil, "one from today stays open")
+H.check(entry(later, "r1").doneAt == before, "settled ones are left alone")
+H.check(H.has(later.out, "1 hand%-over older than a day was taken off"), "and a line says so")
+later.slash("trade")
+H.check(sub(later, later.env.FFALootWheelTradeFrame, HELM):find("expired"), "the window lists it as expired under Settled")
+later.slash("trade")
+
+H.section("13. Drop beside the trade window, and Clear all")
+local function openEntries(client)
+    local n = 0
+    for _, e in ipairs(ledger(client)) do if not e.done then n = n + 1 end end
+    return n
+end
+win(later, "Glen", "Ann", CLOAK, "r32") -- Ann holds one for me too
+open(later, "Ann"); H.pump(0.5)
+local p = popup(later)
+H.check(up(p) and button(row(later, p, BELT), "Drop") and button(row(later, p, CLOAK), "Drop"), "every line of the trade-side list has Drop")
+press(later, row(later, p, BELT), "Drop")
+H.check(entry(later, "r31").done == "dropped" and not row(later, p, BELT), "Drop settles it and the line goes")
+press(later, row(later, p, CLOAK), "Drop")
+H.check(entry(later, "r32").done == "dropped" and not row(later, p, CLOAK), "Drop works on what they hold for me too")
+press(later, row(later, p, TUNIC), "Drop")
+H.check(entry(later, "r14").done == "dropped" and not up(p), "nothing left to show: the list closes")
+finish(later, false); H.pump(3)
+win(later, "Ann", "Glen", BELT, "r33"); win(later, "Glen", "Bob", CLOAK, "r34")
+local open0 = openEntries(later)
+later.slash("trade")
+local lw = ledgerWindow(later)
+local clear = lw.clear
+H.check(open0 >= 2 and clear.shown and clear.label.text == "Clear all", "the window has Clear all while something is open")
+clear.scripts.OnClick(clear)
+H.check(openEntries(later) == open0 and clear.label.text == "Sure?", "the first click only asks")
+H.pump(5)
+H.check(openEntries(later) == open0 and clear.label.text == "Clear all", "and the question lapses after a few seconds")
+clear.scripts.OnClick(clear); H.pump(1); clear.scripts.OnClick(clear)
+H.check(openEntries(later) == 0 and entry(later, "r33").done == "dropped" and entry(later, "r1").done == "trade", "two clicks drop every open one, settled ones untouched")
+H.check(not clear.shown and says(later, lw, "Nothing%. An item you loot") and H.has(later.out, "Cleared " .. open0 .. " open hand%-overs"), "the lists are empty, the button is gone, a line says so")
+
 H.finish()

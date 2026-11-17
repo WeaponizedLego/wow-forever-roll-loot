@@ -5,7 +5,7 @@
 ### New
 - **Hand-overs are tracked.** When you are holding an item that someone else won, the addon remembers it and tells you in chat.
 - **Trading does the work for you.** Open a trade with a player you hold an item for and it is put into the trade window, with a small list beside the window showing what went in, what could not (soulbound, not in your bags, no free slot) and what that player holds for you. You still press Trade yourself.
-- **`/ffa trade`** opens a window with everything you hold for others, what others hold for you, and the latest settled hand-overs. Each open line can be marked Done or dropped by hand.
+- **`/ffa trade`** opens a window with everything you hold for others, what others hold for you, and the latest settled hand-overs. Each open line can be marked Done or dropped by hand, and **Clear all** (click twice) drops every open one at once. The list beside the trade window has a Drop button on each line too. Hand-overs still open a day after the roll are cleared at your next login and listed as expired.
 - **`/ffa history` is now a window** showing who won what this run: one block per player with their share, a bar and their items. Group members who have won nothing are listed too. `/ffa history all` shows every recorded win. The old chat lines are at `/ffa history print`.
 - **Minimap button.** A small wheel on the minimap shows whether the addon is rolling, waiting or switched off. Left-click switches it on or off, even inside a Free For All group. Right-click opens the history, shift-click the hand-overs, drag moves it. `/ffa minimap` hides it.
 - **`/ffa on`, `/ffa off`, `/ffa toggle`** switch the addon on or off for yourself.

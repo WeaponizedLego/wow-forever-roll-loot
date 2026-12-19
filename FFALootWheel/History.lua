@@ -85,13 +85,7 @@ end
 local Refresh
 
 local function ShowTooltip(row)
-    if not row.link or not row.link:find("|H", 1, true) then return end
-    GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
-    if pcall(GameTooltip.SetHyperlink, GameTooltip, row.link) then
-        GameTooltip:Show()
-    else
-        GameTooltip:Hide()
-    end
+    UI.ItemTooltip(row, row.link)
 end
 
 -- Move the list; `to` is how far its top is pushed up out of view.
@@ -223,6 +217,12 @@ local function Row(i)
     row:SetScript("OnLeave", function(self)
         if hovered == self then hovered = nil end
         GameTooltip:Hide()
+    end)
+    -- Right-click puts the item on the blacklist, or takes it off again.
+    row:SetScript("OnMouseUp", function(self, button)
+        if button ~= "RightButton" or not self.link then return end
+        ns.ToggleBlacklist(self.link)
+        if hovered == self then ShowTooltip(self) end
     end)
     rows[i] = row
     return row

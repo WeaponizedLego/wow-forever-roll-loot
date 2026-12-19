@@ -175,10 +175,14 @@ function Button.TooltipLines()
         lines[#lines + 1] = { "Switched off - nothing is rolled or shown.", C.bad }
         lines[#lines + 1] = { "It stays off, even in a Free For All group.", C.soft }
     end
+    local even = ns.RollMode() == "even"
+    lines[#lines + 1] = { "Roll mode: " .. (even and "even shares - fewest items gets the next" or "wheel - random") ..
+        ((IsInGroup() and not ns.IsLeader()) and " (yours, used while you lead)" or ""), C.soft }
     lines[#lines + 1] = { " ", C.ivory }
     lines[#lines + 1] = { Hint("Left-click", state == "off" and "switch it on" or "switch it off"), C.ivory }
     lines[#lines + 1] = { Hint("Right-click", "who won what"), C.ivory }
     lines[#lines + 1] = { Hint("Shift-click", "items to hand over"), C.ivory }
+    lines[#lines + 1] = { Hint("Ctrl-click", even and "roll on the wheel instead" or "share items out evenly instead"), C.ivory }
     lines[#lines + 1] = { Hint("Drag", "move this button"), C.ivory }
     return lines
 end
@@ -220,6 +224,8 @@ local function OnClick(_, mouseButton)
     if dragging or GetTime() - dragEnded < 0.2 then return end
     if IsShiftKeyDown and IsShiftKeyDown() then
         Open("trade")
+    elseif IsControlKeyDown and IsControlKeyDown() then
+        Open("mode toggle")
     elseif mouseButton == "RightButton" then
         Open("history")
     else
@@ -332,6 +338,11 @@ end)
 
 -- The leader can change without the state changing; keep an open tooltip right.
 ns.Listen("ROSTER", function()
+    if button and hovered and not dragging then ShowTooltip() end
+end)
+
+-- A Ctrl-click changes the roll mode under the mouse: show the new one.
+ns.Listen("ROLL_MODE", function()
     if button and hovered and not dragging then ShowTooltip() end
 end)
 

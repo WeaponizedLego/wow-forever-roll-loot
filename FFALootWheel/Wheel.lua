@@ -2,6 +2,10 @@
 -- Every client gets the same numbers from the leader (winner slice, position inside the
 -- slice, number of turns, duration), so every wheel stops in exactly the same place.
 --
+-- In even-shares mode the wheel is a pie of how many items each player has won this
+-- session: the players with the fewest are lit, then the pie morphs to the new split and
+-- turns the winner's slice under the pointer.
+--
 -- The window is drawn without any image files: discs are solid colours behind a round
 -- mask, and everything that turns with the wheel (slice tints, the class-coloured rim
 -- band, spokes) is made of straight lines that are moved every frame.
@@ -21,6 +25,15 @@ local TWO_PI = math.pi * 2
 local HOLD = 2               -- seconds the result stays up before the window closes or the next spin starts
 local WEDGE = 10             -- thickness of the lines a slice's tint is built from
 local MAX_TINTED = 12        -- with more players than this the slices are too thin to tint
+-- Even shares: the pie is drawn from lines at fixed angles, each coloured by the slice
+-- it falls in, as the slices change size while it morphs.
+local EVEN_BAND = 120        -- pieces of the rim band
+local EVEN_FAN = 180         -- tint lines, one every 2 degrees
+local EVEN_WEDGE = 6         -- their thickness
+local EVEN_FLOOR = 0.15      -- added to every count, so a player with none keeps a sliver
+local EVEN_SHOW = 0.35       -- share of the spin showing the split before the win
+local EVEN_MORPH = 0.5       -- share of the spin the morph to the new split takes
+local EVEN_TURN = 1.2        -- radians the pie turns while settling
 
 local UI = ns.UI
 local C = UI.C
@@ -68,14 +81,15 @@ local function CreateWheelFrame()
     item.sub:SetPoint("BOTTOMLEFT", item.border, "BOTTOMRIGHT", 12, 2)
     item.sub:SetPoint("BOTTOMRIGHT", item, "BOTTOMRIGHT", 0, 2)
     item.sub:SetJustifyH("LEFT")
-    item:SetScript("OnEnter", function(self)
-        if self.link and self.link:find("|H", 1, true) then
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            pcall(GameTooltip.SetHyperlink, GameTooltip, self.link)
-            GameTooltip:Show()
-        end
-    end)
+    item:SetScript("OnEnter", function(self) UI.ItemTooltip(self, self.link) end)
     item:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    -- Right-click puts the item on the blacklist (the spin in progress still finishes).
+    item:RegisterForClicks("RightButtonUp")
+    item:SetScript("OnClick", function(self, button)
+        if button ~= "RightButton" or not self.link or not self.link:find("|H", 1, true) then return end -- the demo item is no real item
+        ns.ToggleBlacklist(self.link)
+        if self:IsMouseOver() then UI.ItemTooltip(self, self.link) end
+    end)
     f.item = item
 
     -- The wheel. From the outside in: gold rim, class-coloured band, a dark gap, the face.
@@ -188,10 +202,11 @@ local function Paint(spin)
     for i = 1, n do
         local color = spin.colors[i]
         local won = done and i == spin.winner
+        local out = not done and spin.up and not spin.up[i] -- even shares: not among the fewest
         if won then
             SetFont(labels[i], FONT_TITLE, fontSize + (n <= 8 and 5 or 3))
             labels[i]:SetTextColor(unpack(C.bright))
-        elseif done then
+        elseif done or out then
             SetFont(labels[i], FONT_TITLE, fontSize - 1)
             labels[i]:SetTextColor(Mix({ Readable(color) }, C.grey, 0.4))
         else
@@ -201,7 +216,8 @@ local function Paint(spin)
     end
     for _, part in ipairs(band) do
         local color = spin.colors[part.slice]
-        if done and part.slice ~= spin.winner then
+        local out = not done and spin.up and not spin.up[part.slice]
+        if (done and part.slice ~= spin.winner) or out then
             part.line:SetColorTexture(Mix(C.face, color, 0.35))
         else
             part.line:SetColorTexture(color[1], color[2], color[3], 1)
@@ -209,7 +225,11 @@ local function Paint(spin)
     end
     for _, part in ipairs(wedges) do
         local share = 0.14
-        if done then share = (part.slice == spin.winner) and 0.34 or 0.05 end
+        if done then
+            share = (part.slice == spin.winner) and 0.34 or 0.05
+        elseif spin.up then
+            share = spin.up[part.slice] and 0.22 or 0.05
+        end
         part.line:SetColorTexture(Mix(C.face, spin.colors[part.slice], share))
     end
 end
@@ -239,6 +259,27 @@ local function Layout(spin)
         end
     end
 
+    if spin.even then
+        -- After the win: the winner has one more. Up: the players with the fewest.
+        spin.after, spin.up = {}, {}
+        local fewest = math.huge
+        for i = 1, n do
+            spin.after[i] = spin.even[i] + (i == spin.winner and 1 or 0)
+            fewest = math.min(fewest, spin.even[i])
+        end
+        for i = 1, n do if spin.even[i] == fewest then spin.up[i] = true end end
+        band, wedges = {}, {}
+        for k = 0, EVEN_BAND - 1 do
+            band[#band + 1] = { line = Line(bandLines, #band + 1, "BORDER", 0, 6), slice = 1,
+                from = k * TWO_PI / EVEN_BAND, to = (k + 1) * TWO_PI / EVEN_BAND }
+        end
+        for k = 0, EVEN_FAN - 1 do
+            wedges[#wedges + 1] = { line = Line(wedgeLines, #wedges + 1, "ARTWORK", 1, EVEN_WEDGE), slice = 1,
+                at = k * TWO_PI / EVEN_FAN, side = 0, from = 0 }
+        end
+        for i = #band + 1, #bandLines do bandLines[i]:Hide() end
+        for i = #wedges + 1, #wedgeLines do wedgeLines[i]:Hide() end
+    else
     -- The class-coloured band: each slice's arc as a few short straight pieces.
     band = {}
     local pieces = math.max(1, math.floor(60 / n))
@@ -277,6 +318,7 @@ local function Layout(spin)
         end
     end
     for i = #wedges + 1, #wedgeLines do wedgeLines[i]:Hide() end
+    end
 
     Paint(spin)
 
@@ -286,18 +328,74 @@ local function Layout(spin)
     f.item.icon:SetTexture(UI.ItemIcon(spin.link))
     f.item.text:SetText(ItemText(spin.link))
     ShowItemLine(spin)
-    f.statusLabel:SetText("Spinning")
+    f.statusLabel:SetText(spin.even and "Even shares" or "Spinning")
     SetFont(f.result, FONT_TITLE, 24)
     f.result:SetTextColor(unpack(C.muted))
-    f.result:SetText("Who gets it?")
+    f.result:SetText(spin.even and "Fewest items gets it" or "Who gets it?")
     f.info:SetTextColor(unpack(C.muted))
-    f.info:SetText(n .. " players  ·  roll by " .. ns.Short(spin.owner))
+    f.info:SetText(n .. " players  ·  " .. (spin.even and "even shares  ·  " or "") .. "roll by " .. ns.Short(spin.owner))
     ShowLastWin()
+end
+
+-- Even shares: where each slice starts and how wide it is, `morph` of the way (0 to 1)
+-- from the split before the win to the split after it. Together they go round once.
+local function EvenSlices(spin, morph)
+    local n, weights, total = #spin.names, {}, 0
+    for i = 1, n do
+        weights[i] = spin.even[i] + (spin.after[i] - spin.even[i]) * morph + EVEN_FLOOR
+        total = total + weights[i]
+    end
+    local starts, widths, at = {}, {}, 0
+    for i = 1, n do
+        starts[i], widths[i] = at, weights[i] / total * TWO_PI
+        at = at + widths[i]
+    end
+    return starts, widths
+end
+
+local function DrawEven(spin, angle)
+    local wheel = frame.wheel
+    local n = #spin.names
+    local morph = spin.morph or 0
+    local starts, widths = EvenSlices(spin, morph)
+    local counts = morph < 0.5 and spin.even or spin.after
+    for i = 1, n do
+        local edge = angle + starts[i]
+        spokes[i]:SetStartPoint("CENTER", wheel, 0, 0)
+        spokes[i]:SetEndPoint("CENTER", wheel, math.cos(edge) * FACE, math.sin(edge) * FACE)
+        local middle = edge + widths[i] / 2
+        labels[i]:SetText((spin.names[i]:match("^[^%-]+") or spin.names[i]) .. "  " .. counts[i])
+        labels[i]:ClearAllPoints()
+        labels[i]:SetPoint("CENTER", wheel, "CENTER", math.cos(middle) * LABEL, math.sin(middle) * LABEL)
+    end
+    -- The parts are in order of angle, so the slice they fall in only moves forward.
+    local function assign(parts, mid)
+        local i = 1
+        for _, part in ipairs(parts) do
+            local at = mid(part)
+            while i < n and at >= starts[i] + widths[i] do i = i + 1 end
+            part.slice = i
+        end
+    end
+    assign(band, function(part) return (part.from + part.to) / 2 end)
+    assign(wedges, function(part) return part.at end)
+    for _, part in ipairs(band) do
+        local a, b = angle + part.from, angle + part.to
+        part.line:SetStartPoint("CENTER", wheel, math.cos(a) * BAND, math.sin(a) * BAND)
+        part.line:SetEndPoint("CENTER", wheel, math.cos(b) * BAND, math.sin(b) * BAND)
+    end
+    for _, part in ipairs(wedges) do
+        local a = angle + part.at
+        part.line:SetStartPoint("CENTER", wheel, 0, 0)
+        part.line:SetEndPoint("CENTER", wheel, math.cos(a) * FACE, math.sin(a) * FACE)
+    end
+    Paint(spin)
 end
 
 -- Slice i covers the angles from angle+(i-1)*slice to angle+i*slice.
 local function Draw(spin, angle)
     if not frame or not frame:IsShown() then return end
+    if spin.even then return DrawEven(spin, angle) end
     local wheel = frame.wheel
     local n = #spin.names
     local slice = TWO_PI / n
@@ -328,7 +426,24 @@ end
 -- Animation
 ----------------------------------------------------------------------
 -- The angle at time t. It always ends with the pointer `frac` of the way into the winner's slice.
+local function Smooth(x)
+    x = math.min(math.max(x, 0), 1)
+    return x * x * (3 - 2 * x)
+end
+
+-- Even shares: the split before the win, then the morph to the split after it, while the
+-- pie turns the winner's slice to the middle of the pointer. Sets spin.morph.
+local function EvenAngleAt(spin, t)
+    local progress = math.min(t / spin.duration, 1)
+    spin.morph = Smooth((progress - EVEN_SHOW) / EVEN_MORPH)
+    local starts, widths = EvenSlices(spin, spin.morph)
+    local middle = starts[spin.winner] + widths[spin.winner] / 2
+    local settle = Smooth(progress / (EVEN_SHOW + EVEN_MORPH))
+    return POINTER - middle + EVEN_TURN * (1 - settle)
+end
+
 local function AngleAt(spin, t)
+    if spin.even then return EvenAngleAt(spin, t) end
     local slice = TWO_PI / #spin.names
     local final = POINTER - (spin.winner - 1 + spin.frac) * slice
     local progress = math.min(t / spin.duration, 1)
@@ -381,7 +496,7 @@ driver:SetScript("OnUpdate", function(self, elapsed)
         Draw(current, angle)
         -- Tick each time a spoke passes the pointer.
         local tick = math.floor((POINTER - angle) / (TWO_PI / #current.names))
-        if current.lastTick and tick ~= current.lastTick and frame:IsShown() then
+        if current.lastTick and tick ~= current.lastTick and frame:IsShown() and not current.even then
             PlaySoundSafe(SOUNDKIT and SOUNDKIT.U_CHAT_SCROLL_BUTTON or 1115)
         end
         current.lastTick = tick

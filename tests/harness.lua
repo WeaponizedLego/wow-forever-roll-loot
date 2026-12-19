@@ -16,7 +16,8 @@
 --   H.finish()                   -- prints the verdict and exits non-zero on failure
 --
 -- The world: H.world.members (default Glen, Bob, Ann), H.world.leader ("Glen"),
--- H.world.ffa (true), H.world.chat (group chat lines sent), H.world.addonMsgs.
+-- H.world.ffa (true), H.world.chat (group chat lines sent), H.world.addonMsgs,
+-- H.world.bop (item id -> true for items that bind on pick-up).
 -- A client: .name, .ns (the addon's namespace), .env (its globals, e.g. env.FFALootWheelDB),
 -- .out (lines the addon printed), .frames (every frame it made), .fire(event, ...),
 -- .slash("history"), .loot (what its loot window holds).
@@ -35,7 +36,7 @@ H.ADDON_DIR = os.getenv("FFA_ADDON_DIR") or "FFALootWheel"
 H.REALM = "Shard"
 H.SURNAMES = { Glen = "Stone", Bob = "Reed", Ann = "Vale", Cy = "Marsh", Dee = "Holt" }
 H.GUID = "Creature-0-4444-0-11-12345-0000ABCDEF"
-H.world = { ffa = true, leader = "Glen", members = { "Glen", "Bob", "Ann" }, chat = {}, addonMsgs = {} }
+H.world = { ffa = true, leader = "Glen", members = { "Glen", "Bob", "Ann" }, chat = {}, addonMsgs = {}, bop = {} }
 H.clients = {}
 
 local now = 1000000.0
@@ -177,10 +178,18 @@ function H.newClient(name)
     env.GetLootSourceInfo = function(i) return client.loot[i].guid end
     env.PlaySound = function() end
     -- Item ids 7000 and 7001 are crafting materials (trade goods, reagent); the rest is armour.
-    env.C_Item = { GetItemInfoInstant = function(link)
-        local id = tonumber(link:match("item:(%d+)"))
-        return id, "t", "s", "", 1, ({ [7000] = 7, [7001] = 5 })[id] or 4, 0
-    end }
+    -- Items listed in H.world.bop bind on pick-up (GetItemInfo's 14th value, bindType 1).
+    env.C_Item = {
+        GetItemInfoInstant = function(link)
+            local id = tonumber(link:match("item:(%d+)"))
+            return id, "t", "s", "", 1, ({ [7000] = 7, [7001] = 5 })[id] or 4, 0
+        end,
+        GetItemInfo = function(link)
+            local id = tonumber(link:match("item:(%d+)"))
+            return link:match("%[(.-)%]"), link, 2, 40, 40, "Armor", "Misc", 1, "", 0, 0, 4, 0,
+                world.bop[id] and 1 or 0
+        end,
+    }
 
     client.fire = function(event, ...)
         for _, f in ipairs(client.frames) do

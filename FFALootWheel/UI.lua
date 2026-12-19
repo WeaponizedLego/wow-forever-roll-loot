@@ -99,6 +99,23 @@ function UI.ItemIcon(link)
     return icon or "Interface\\Icons\\INV_Misc_QuestionMark"
 end
 
+-- The game's tooltip for an item link, with a line saying what a right-click does
+-- (put the item on the blacklist or take it off). Hides the tooltip when there is no link.
+function UI.ItemTooltip(owner, link)
+    if not link or not link:find("|H", 1, true) then return end
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    if not pcall(GameTooltip.SetHyperlink, GameTooltip, link) then
+        GameTooltip:Hide()
+        return
+    end
+    if ns.IsBlacklisted(link) then
+        GameTooltip:AddLine("Blacklisted - right-click to roll it again", C.bad[1], C.bad[2], C.bad[3])
+    else
+        GameTooltip:AddLine("Right-click: never roll this item again", C.muted[1], C.muted[2], C.muted[3])
+    end
+    GameTooltip:Show()
+end
+
 -- Cut a long text without splitting a UTF-8 character.
 function UI.Truncate(text, maxChars)
     local out, n = {}, 0

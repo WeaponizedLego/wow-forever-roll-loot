@@ -401,6 +401,7 @@ local DROP, LATER = item(9400, "Sentinel Girdle"), item(9401, "Sentinel Cap")
 H.pickup("Bob", DROP.roll); H.pump(14)
 local ok, winner = agrees(DROP)
 H.check(ok, "Bob picked it up and " .. tostring(winner) .. " won: Bob's ledger and the winner's say so")
+H.world.bop[9401] = true -- only bind-on-pick-up items are rolled before anyone picks them up
 again.loot = { { link = LATER.roll, quality = 2, guid = H.GUID .. "9" } }
 again.fire("LOOT_READY"); H.pump(14)
 H.check(not found(bob, "give", LATER) and not found(again, "get", LATER), "rolled while still on the corpse: nothing owed yet")

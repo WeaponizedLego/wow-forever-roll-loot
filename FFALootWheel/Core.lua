@@ -1,12 +1,13 @@
 -- FFA Loot Wheel: core. Shared helpers, group roster, Free For All detection, slash commands.
 local ADDON, ns = ...
 
-ns.VERSION = "1.1.1"
+ns.VERSION = "1.4.0"
 ns.PREFIX = "FFALW"
 ns.active = false -- true while we are in a group that uses Free For All
 ns.roster = { list = {}, info = {}, alias = {} }
 
 local QUALITY_NAMES = { [2] = "Uncommon", [3] = "Rare", [4] = "Epic", [5] = "Legendary" }
+local MODE_NAMES = { wheel = "Wheel (random)", even = "Even shares (fewest items wins)" }
 
 -- Forever hides some values from addons in combat ("secret values"). Never touch those.
 local issecret = issecretvalue or function() return false end
@@ -55,6 +56,7 @@ end
 --   PICKUP  looter, link, itemKey      someone in the group picked up an uncommon or better item
 --   HOLDER  entry                      a recorded win's item was picked up later; entry.holder is now set
 --   HISTORY                            the history was added to or cleared
+--   BLACKLIST                          an item was put on or taken off the blacklist
 local listeners = {}
 
 function ns.Listen(notice, fn)
@@ -327,8 +329,10 @@ ns.On("PLAYER_LOGIN", function()
     if db.announce == nil then db.announce = true end
     if db.rollMaterials == nil then db.rollMaterials = false end
     if db.enabled == nil then db.enabled = true end
+    if db.rollMode ~= "even" then db.rollMode = "wheel" end -- "wheel": random; "even": fewest wins gets it
     db.session = db.session or { id = 0, started = 0, open = false }
     db.history = db.history or {}
+    db.blacklist = db.blacklist or {} -- item id -> item link: never rolled
     -- Carry on the saved log, so a reload does not lose what happened before it.
     local log = db.debug or {}
     for _, line in ipairs(ns.debugLog) do log[#log + 1] = line end
@@ -422,6 +426,7 @@ ns.Command("status", function()
     if IsInGroup() then
         ns.Print("Roll owner: " .. (leader and ns.Colored(leader) or "unknown") ..
             ". Rolling " .. (QUALITY_NAMES[ns.db.minQuality] or "?") .. " and better (leader's setting applies).")
+        ns.Print("Your roll mode: " .. MODE_NAMES[ns.RollMode()] .. (ns.IsLeader() and "." or " (used while you lead)."))
         ns.Print("Group (" .. #ns.roster.list .. "): " .. ns.GroupSummary())
     end
 end, "/ffa status - is the wheel active, who leads, who is in the group")
@@ -438,6 +443,34 @@ ns.Command("quality", function(rest)
         ns.Print("Use /ffa quality 2, 3, 4 or 5. Current: " .. ns.db.minQuality .. " (" .. (QUALITY_NAMES[ns.db.minQuality] or "?") .. ").")
     end
 end, "/ffa quality 2-5 - leader: lowest quality that is rolled (2 green, 3 blue, 4 epic)")
+
+----------------------------------------------------------------------
+-- Roll mode: the random wheel, or even shares (whoever has won the fewest
+-- items this session gets the next one). The leader's setting decides.
+----------------------------------------------------------------------
+
+function ns.RollMode()
+    return ns.db and ns.db.rollMode == "even" and "even" or "wheel"
+end
+
+function ns.SetRollMode(mode)
+    if mode ~= "even" and mode ~= "wheel" then return end
+    ns.db.rollMode = mode
+    local note = ""
+    if IsInGroup() and not ns.IsLeader() then note = " (The leader's own mode decides while you are not leading.)" end
+    ns.Print("Roll mode: " .. MODE_NAMES[mode] .. "." .. note)
+    ns.Fire("ROLL_MODE")
+end
+
+ns.Command("mode", function(rest)
+    if rest == "even" or rest == "wheel" then
+        ns.SetRollMode(rest)
+    elseif rest == "toggle" then
+        ns.SetRollMode(ns.RollMode() == "even" and "wheel" or "even")
+    else
+        ns.Print("Roll mode: " .. MODE_NAMES[ns.RollMode()] .. ". /ffa mode wheel | even | toggle changes it.")
+    end
+end, "/ffa mode wheel|even|toggle - leader: random wheel, or even shares (fewest items this session gets the next)")
 
 ns.Command("materials", function(rest)
     if rest == "on" or rest == "off" then ns.db.rollMaterials = (rest == "on") end

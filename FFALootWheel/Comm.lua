@@ -2,8 +2,11 @@
 -- Message types (fields split by ";", the item link is always last because links contain odd characters):
 --   V;version                       "I have the addon"
 --   Q                               "who has the addon?" (everyone answers with V)
---   L;quality;key;link              a member saw this item on a corpse (sent to the leader)
+--   G;quality;link                  a member picked up this item from a creature's corpse (for the leader)
+--   B;quality;count;link            a member sees `count` copies of this bind-on-pick-up item on a corpse
+--                                   (L;quality;key;link from version 1.2 and older meant "saw it"; ignored)
 --   P;rollId;name,name,...          leader: the players on the wheel, in order (may take several messages)
+--   H;rollId;name                   leader: who picked the item up and holds it (before S; not for /ffa spin)
 --   S;rollId;count;winner;frac;turns;ms;winnerName;link
 --                                   leader: spin now and stop on slice `winner`, `frac`/1000 of the way into it
 local ADDON, ns = ...
